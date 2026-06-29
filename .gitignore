@@ -35,3 +35,4 @@ dist-ssr
 
 # IDE & Agent Artifacts
 design.md
+.agent/

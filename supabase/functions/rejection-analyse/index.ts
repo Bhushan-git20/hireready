@@ -1,17 +1,33 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const MAX_BODY_BYTES = 10_000; // This endpoint takes no meaningful body input
+
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+function errorResponse(message: string, status: number): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json" },
+  });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return errorResponse("Method not allowed", 405);
+
+  // Request size guard (this endpoint has no meaningful body, but guard anyway)
+  const contentLength = parseInt(req.headers.get("content-length") || "0", 10);
+  if (contentLength > MAX_BODY_BYTES) {
+    return errorResponse(`Request body too large. Maximum ${MAX_BODY_BYTES} bytes allowed.`, 413);
+  }
 
   try {
     const authHeader = req.headers.get("Authorization");
-    if (!authHeader) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: cors });
+    if (!authHeader) return errorResponse("Unauthorized", 401);
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
@@ -20,7 +36,7 @@ serve(async (req) => {
     );
 
     const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: cors });
+    if (authError || !user) return errorResponse("Unauthorized", 401);
 
     // Fetch user profile for context
     const { data: profile } = await supabase
@@ -36,16 +52,16 @@ serve(async (req) => {
       .eq("user_id", user.id)
       .order("created_at", { ascending: false });
 
-    if (appsError) throw appsError;
+    if (appsError) {
+      console.error("Failed to fetch applications:", appsError);
+      return errorResponse("Failed to load your applications.", 500);
+    }
 
     // Check count requirement (requires 5+ applications)
     if (!applications || applications.length < 5) {
-      return new Response(
-        JSON.stringify({
-          error: "Minimum of 5 applications required for rejection pattern analysis.",
-          count: applications ? applications.length : 0,
-        }),
-        { status: 400, headers: cors }
+      return errorResponse(
+        `Minimum of 5 applications required for rejection pattern analysis. You currently have ${applications ? applications.length : 0}.`,
+        400
       );
     }
 
@@ -77,7 +93,10 @@ Notes: ${app.notes || "None"}
       .join("\n");
 
     const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-    if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY not configured");
+    if (!GEMINI_API_KEY) {
+      console.error("GEMINI_API_KEY is not configured in environment secrets");
+      return errorResponse("AI service is temporarily unavailable", 503);
+    }
 
     const prompt = `You are a brilliant career coach and recruiting director in India. You are performing a deep-dive rejection analysis on a fresher/MCA student's job hunt history to find systemic issues, mismatch patterns, and identify corrective action.
 
@@ -132,25 +151,32 @@ Be completely honest, constructive, and direct. Do not sugarcoat.`;
     );
 
     if (!geminiRes.ok) {
-      const err = await geminiRes.text();
-      throw new Error(`Gemini error: ${err}`);
+      const errStatus = geminiRes.status;
+      console.error(`Gemini API error: status=${errStatus}`);
+      if (errStatus === 429) return errorResponse("AI rate limit reached. Please try again shortly.", 429);
+      return errorResponse("AI rejection analysis failed. Please try again.", 502);
     }
 
     const geminiData = await geminiRes.json();
     const rawText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) throw new Error("Empty Gemini response");
+    if (!rawText) {
+      console.error("Empty Gemini response:", JSON.stringify(geminiData).slice(0, 500));
+      return errorResponse("AI returned an empty response. Please try again.", 502);
+    }
 
-    const parsedResult = JSON.parse(rawText);
+    let parsedResult: Record<string, unknown>;
+    try {
+      parsedResult = JSON.parse(rawText);
+    } catch {
+      console.error("Failed to parse Gemini JSON output:", rawText.slice(0, 500));
+      return errorResponse("AI returned an unparseable response. Please try again.", 502);
+    }
 
     return new Response(JSON.stringify({ success: true, ...parsedResult }), {
       headers: { ...cors, "Content-Type": "application/json" },
     });
   } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
     console.error("rejection-analyse error:", err);
-    return new Response(JSON.stringify({ error: errorMsg }), {
-      status: 500,
-      headers: { ...cors, "Content-Type": "application/json" },
-    });
+    return errorResponse("An unexpected error occurred. Please try again.", 500);
   }
 });

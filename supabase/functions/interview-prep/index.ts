@@ -1,17 +1,39 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const MAX_BODY_BYTES = 50_000;
+const JD_MIN_LENGTH = 10;
+const JD_MAX_LENGTH = 8_000;
+
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+function errorResponse(message: string, status: number): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json" },
+  });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return errorResponse("Method not allowed", 405);
+
+  const contentType = req.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    return errorResponse("Content-Type must be application/json", 415);
+  }
+
+  const contentLength = parseInt(req.headers.get("content-length") || "0", 10);
+  if (contentLength > MAX_BODY_BYTES) {
+    return errorResponse(`Request body too large. Maximum ${MAX_BODY_BYTES} bytes allowed.`, 413);
+  }
 
   try {
     const authHeader = req.headers.get("Authorization");
-    if (!authHeader) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: cors });
+    if (!authHeader) return errorResponse("Unauthorized", 401);
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
@@ -20,10 +42,37 @@ serve(async (req) => {
     );
 
     const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: cors });
+    if (authError || !user) return errorResponse("Unauthorized", 401);
 
-    const { jd_text, application_id } = await req.json();
-    if (!jd_text) return new Response(JSON.stringify({ error: "jd_text required" }), { status: 400, headers: cors });
+    // Parse and validate body
+    let body: Record<string, unknown>;
+    try {
+      const rawBody = await req.text();
+      if (rawBody.length > MAX_BODY_BYTES) {
+        return errorResponse(`Request body too large. Maximum ${MAX_BODY_BYTES} bytes allowed.`, 413);
+      }
+      body = JSON.parse(rawBody);
+    } catch {
+      return errorResponse("Invalid JSON body", 400);
+    }
+
+    const { jd_text, application_id } = body as {
+      jd_text?: string;
+      application_id?: string;
+    };
+
+    if (!jd_text || typeof jd_text !== "string") {
+      return errorResponse("jd_text is required and must be a string", 400);
+    }
+    if (jd_text.trim().length < JD_MIN_LENGTH) {
+      return errorResponse(`jd_text must be at least ${JD_MIN_LENGTH} characters`, 400);
+    }
+    if (jd_text.length > JD_MAX_LENGTH) {
+      return errorResponse(`jd_text must not exceed ${JD_MAX_LENGTH} characters`, 400);
+    }
+    if (application_id !== undefined && application_id !== null && typeof application_id !== "string") {
+      return errorResponse("application_id must be a string (UUID)", 400);
+    }
 
     // Fetch user profile for context
     const { data: profile } = await supabase
@@ -47,7 +96,10 @@ Resume: ${profile.resume_text ? profile.resume_text.slice(0, 2000) : "Not provid
       : "USER PROFILE: Not set up yet.";
 
     const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-    if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY not configured");
+    if (!GEMINI_API_KEY) {
+      console.error("GEMINI_API_KEY is not configured in environment secrets");
+      return errorResponse("AI service is temporarily unavailable", 503);
+    }
 
     const prompt = `You are an elite technical and behavioral interviewer in India. Generate 6-8 STAR format (Situation, Task, Action, Result) interview questions customized for the following Job Description and user's profile.
 
@@ -85,36 +137,43 @@ Ensure the answers are deeply personalized using the user's specific skills and 
     );
 
     if (!geminiRes.ok) {
-      const err = await geminiRes.text();
-      throw new Error(`Gemini error: ${err}`);
+      const errStatus = geminiRes.status;
+      console.error(`Gemini API error: status=${errStatus}`);
+      if (errStatus === 429) return errorResponse("AI rate limit reached. Please try again shortly.", 429);
+      return errorResponse("AI interview prep failed. Please try again.", 502);
     }
 
     const geminiData = await geminiRes.json();
     const rawText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) throw new Error("Empty Gemini response");
+    if (!rawText) {
+      console.error("Empty Gemini response:", JSON.stringify(geminiData).slice(0, 500));
+      return errorResponse("AI returned an empty response. Please try again.", 502);
+    }
 
-    const parsedResult = JSON.parse(rawText);
+    let parsedResult: Record<string, unknown>;
+    try {
+      parsedResult = JSON.parse(rawText);
+    } catch {
+      console.error("Failed to parse Gemini JSON output:", rawText.slice(0, 500));
+      return errorResponse("AI returned an unparseable response. Please try again.", 502);
+    }
 
     // Save star_questions to existing analysis record if application_id is provided
     if (application_id) {
       const { error: updateError } = await supabase
         .from("analyses")
-        .update({ star_questions: parsedResult.questions })
+        .update({ star_questions: (parsedResult as { questions?: unknown[] }).questions })
         .eq("user_id", user.id)
         .eq("application_id", application_id);
 
       if (updateError) console.error("Update analysis error:", updateError);
     }
 
-    return new Response(JSON.stringify({ success: true, questions: parsedResult.questions }), {
+    return new Response(JSON.stringify({ success: true, questions: (parsedResult as { questions?: unknown[] }).questions }), {
       headers: { ...cors, "Content-Type": "application/json" },
     });
   } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
     console.error("interview-prep error:", err);
-    return new Response(JSON.stringify({ error: errorMsg }), {
-      status: 500,
-      headers: { ...cors, "Content-Type": "application/json" },
-    });
+    return errorResponse("An unexpected error occurred. Please try again.", 500);
   }
 });
