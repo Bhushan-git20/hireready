@@ -10,6 +10,23 @@ HireReady is a complete, applied AI engineering system that helps students make 
 
 ---
 
+## 📝 What I Built
+
+The initial commit was scaffolded using [Lovable.dev](https://lovable.dev), which generated the React + Vite + shadcn/ui boilerplate, routing skeleton, and base UI component library (50+ shadcn primitives). Early commits also imported config from `career-ops`, a previous personal experiment of mine under the same GitHub account.
+
+**Everything from commit `fff7fd7` onward is my original work**, including:
+
+- The entire 4-module application architecture (JD Analyser, Interview Prep, Application Tracker, Rejection Analyser)
+- Three Supabase Deno Edge Functions with Gemini 2.5 Flash integration
+- Custom terminal-inspired dark UI design system (not Lovable's default theme)
+- PostgreSQL schema with Row-Level Security policies
+- All AI prompt engineering (STAR framework generation, fit grading, rejection pattern analysis)
+- Authentication flow, profile system, and application state machine
+
+The Lovable scaffold provided the starting point; the domain logic, AI integration, database design, edge functions, and visual identity are entirely mine.
+
+---
+
 ## 🏗️ Architecture Diagram
 
 ```mermaid
@@ -34,6 +51,26 @@ graph TD
 
 ---
 
+## 📸 Core Modules Walkthrough
+
+### 1. Job Description (JD) Analyser
+Evaluates target job postings against developer profile parameters via Gemini 2.5 Flash, generating A–F fit grades, match coefficient, missing skill priorities, and honest application advice.
+![JD Analyser](docs/screenshots/01-jd-analyser.png)
+
+### 2. Tailored STAR Interview Prep
+Generates customized behavioral and technical interview questions in Situation-Task-Action-Result format, embedding your actual projects and skills into exemplar responses.
+![STAR Interview Prep](docs/screenshots/02-interview-prep.png)
+
+### 3. Staged Application Tracker
+Central registry to manage application statuses (Applied, Assessment, Interview, Offer, Rejected, Ghosted), track pipeline conversion rates, and audit archived AI analyses.
+![Application Tracker](docs/screenshots/03-application-tracker.png)
+
+### 4. AI Rejection Pattern Scan
+Parses historic applications (requires 5+ entries) to diagnose systemic failure modes, skill deficit clusters, and recommended strategic role pivots.
+![Rejection Pattern Analyser](docs/screenshots/04-rejection-analyser.png)
+
+---
+
 ## 🛠️ Technology Stack
 
 *   **Frontend UI:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui.
@@ -52,6 +89,8 @@ Copy the `.env.example` configurations to your local `.env`:
 VITE_SUPABASE_URL=your_supabase_project_url
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
+
+> **Note:** The `VITE_SUPABASE_ANON_KEY` is a [public key by Supabase design](https://supabase.com/docs/guides/api/api-keys) — it is safe to include in client-side code. Row-Level Security (RLS) policies enforce data access, not the anon key. The Gemini API key is stored server-side only via `supabase secrets set` and is never exposed to the client.
 
 ### 2. Database Schema Execution
 Apply the initial schema migrations inside your Supabase project's SQL Editor:
@@ -81,5 +120,5 @@ npm run dev
 ---
 
 ## 👤 Built By
-**Bhushan Damisetti** — MCA Candidate (Graduating July 2026), Vignan's Institute of Information Technology.
-Stack: React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, Supabase (Auth, PostgreSQL, Edge Functions), Google Gemini 2.5 Flash.
+**Bhushan Damisetti** — MCA Graduate (2026), Vignan's Institute of Information Technology.  
+**Tech Stack:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, Supabase (Auth, PostgreSQL, Edge Functions), Google Gemini 2.5 Flash.
