@@ -71,6 +71,25 @@ Parses historic applications (requires 5+ entries) to diagnose systemic failure 
 
 ---
 
+## 🔍 Example Walkthrough (Anonymized)
+
+**1. Pasted Job Description**
+- **Company:** `Acme Cloud Labs (India)` | **Role:** `Associate Software Engineer`
+- **JD Snippet:** *"Hiring 2026 CS/MCA graduates with React, TypeScript, REST APIs, and PostgreSQL experience. Bonus: Docker, CI/CD, and cloud deployment."*
+- **Profile Context Used:** Skills (`React`, `TypeScript`, `Python`, `PostgreSQL`), academic projects, and resume text.
+
+**2. Generated Fit Report (`analyse-jd` Edge Function)**
+- **Fit Grade:** `B` (`76%` match) — **Should Apply:** `Yes`
+- **Role Summary:** Entry-level full-stack role building React/TypeScript interfaces backed by PostgreSQL services.
+- **Matching Skills:** `React` (strong), `TypeScript` (strong), `PostgreSQL` (moderate)
+- **Skill Gaps:** `Docker` (`important`, `2` weeks to learn), `CI/CD` (`nice-to-have`, `1` week to learn)
+- **Recommendation:** *"Strong core frontend and database overlap. Apply now while spending 1–2 weeks containerizing an existing project with Docker to cover the primary gap."*
+
+**3. Saved Application (`applications` + `analyses` tables)**
+- With **"Automatically stage application to tracker on complete"** checked, `analyse-jd` inserts the report into `analyses` and creates a linked row in `applications` (`company: "Acme Cloud Labs (India)"`, `role: "Associate Software Engineer"`, `fit_grade: "B"`, `status: "applied"`), updating `analyses.application_id` so the full AI report remains viewable from the **Application Tracker**.
+
+---
+
 ## 🛠️ Technology Stack
 
 *   **Frontend UI:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui.
@@ -93,10 +112,11 @@ VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 > **Note:** The `VITE_SUPABASE_ANON_KEY` is a [public key by Supabase design](https://supabase.com/docs/guides/api/api-keys) — it is safe to include in client-side code. Enforced per-user access with RLS policies protects table data, not the anon key. The Gemini API key is stored server-side only via `supabase secrets set` and is never exposed to the client.
 
 ### 2. Database Schema Execution
-Apply the initial schema migrations inside your Supabase project's SQL Editor:
-```sql
--- Located in supabase/migrations/001_hireready_schema.sql
-```
+Apply the migrations **in order** on a fresh Supabase database via the SQL Editor (or `supabase db push`):
+
+1. `supabase/migrations/001_hireready_schema.sql` — Creates `profiles`, `applications`, `analyses`, triggers, and initial RLS.
+   > **Warning:** `001_hireready_schema.sql` starts with `drop table if exists public.analyses, public.applications, public.profiles cascade;` — only run it on a fresh database or when you intend to wipe existing tables.
+2. `supabase/migrations/002_rls_hardening.sql` — Replaces the broad `for all` policies with explicit per-operation (`select`, `insert`, `update`, `delete`) RLS policies.
 
 ### 3. Deploy Edge Functions & Secrets
 Set your Google Gemini API key inside your Supabase project secrets:
