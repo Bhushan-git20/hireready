@@ -15,8 +15,6 @@ async function capture() {
   });
   const page = await context.newPage();
 
-  // Test credentials or direct demo visit
-  // If demo redirects to /auth when no session, we can capture /auth or mock session in localStorage
   await page.addInitScript(() => {
     const dummySession = {
       access_token: "dummy-token",
@@ -37,20 +35,19 @@ async function capture() {
     );
   });
 
+  const baseUrl = process.env.CAPTURE_URL || "http://localhost:8501";
   const routes = [
-    { name: "01-jd-analyser.png", path: "/analyse" },
     { name: "02-interview-prep.png", path: "/interview" },
     { name: "03-application-tracker.png", path: "/tracker" },
-    { name: "04-rejection-analyser.png", path: "/rejections" },
+    { name: "05-developer-profile.png", path: "/profile" },
   ];
 
-  console.log("Navigating to live demo...");
+  console.log(`Navigating to ${baseUrl}...`);
   for (const route of routes) {
     try {
-      const url = `https://hireready.vercel.app${route.path}`;
-      console.log(`Opening ${url}...`);
+      const url = `${baseUrl}${route.path}`;
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 });
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(1500);
       const filePath = path.join(outDir, route.name);
       await page.screenshot({ path: filePath, fullPage: false });
       console.log(`Captured: ${route.name}`);

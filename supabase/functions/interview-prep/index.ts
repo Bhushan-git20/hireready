@@ -4,17 +4,74 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const MAX_BODY_BYTES = 50_000;
 const JD_MIN_LENGTH = 10;
 const JD_MAX_LENGTH = 8_000;
+const GEMINI_TIMEOUT_MS = 25_000;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+interface StarQuestion {
+  question: string;
+  why_asked: string;
+  framework: string;
+  example_answer: string;
+  follow_ups: string[];
+}
+
 function errorResponse(message: string, status: number): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
     headers: { ...cors, "Content-Type": "application/json" },
   });
+}
+
+function isNonEmptyString(val: unknown): val is string {
+  return typeof val === "string" && val.trim().length > 0;
+}
+
+function validateStarQuestionsResponse(
+  payload: unknown
+): { valid: true; questions: StarQuestion[] } | { valid: false; error: string } {
+  if (!payload || typeof payload !== "object") {
+    return { valid: false, error: "AI response must be a JSON object." };
+  }
+
+  const rawQuestions = (payload as Record<string, unknown>).questions;
+  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
+    return { valid: false, error: "AI response did not include a non-empty questions array." };
+  }
+
+  const validated: StarQuestion[] = [];
+  for (let i = 0; i < rawQuestions.length; i++) {
+    const item = rawQuestions[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== "object") {
+      return { valid: false, error: `Question #${i + 1} is malformed.` };
+    }
+
+    if (
+      !isNonEmptyString(item.question) ||
+      !isNonEmptyString(item.why_asked) ||
+      !isNonEmptyString(item.framework) ||
+      !isNonEmptyString(item.example_answer)
+    ) {
+      return { valid: false, error: `Question #${i + 1} is missing required fields.` };
+    }
+
+    if (!Array.isArray(item.follow_ups) || !item.follow_ups.every(isNonEmptyString)) {
+      return { valid: false, error: `Question #${i + 1} has invalid follow_ups.` };
+    }
+
+    validated.push({
+      question: item.question.trim(),
+      why_asked: item.why_asked.trim(),
+      framework: item.framework.trim(),
+      example_answer: item.example_answer.trim(),
+      follow_ups: item.follow_ups.map((f) => f.trim()),
+    });
+  }
+
+  return { valid: true, questions: validated };
 }
 
 serve(async (req) => {
@@ -56,10 +113,7 @@ serve(async (req) => {
       return errorResponse("Invalid JSON body", 400);
     }
 
-    const { jd_text, application_id } = body as {
-      jd_text?: string;
-      application_id?: string;
-    };
+    const { jd_text } = body as { jd_text?: string };
 
     if (!jd_text || typeof jd_text !== "string") {
       return errorResponse("jd_text is required and must be a string", 400);
@@ -69,9 +123,6 @@ serve(async (req) => {
     }
     if (jd_text.length > JD_MAX_LENGTH) {
       return errorResponse(`jd_text must not exceed ${JD_MAX_LENGTH} characters`, 400);
-    }
-    if (application_id !== undefined && application_id !== null && typeof application_id !== "string") {
-      return errorResponse("application_id must be a string (UUID)", 400);
     }
 
     // Fetch user profile for context
@@ -108,7 +159,7 @@ ${profileContext}
 JOB DESCRIPTION:
 ${jd_text.slice(0, 4000)}
 
-Generate exactly 6-8 questions. For each question, explain why it is asked, provide a framework to answer, customize an example answer based on the user's projects/skills/profile, and list 2-3 follow-up questions.
+Generate exactly 6-8 questions. For each question, explain why it is asked, provide a framework to answer, write an illustrative example STAR answer inspired by the user's skills/projects (clearly as an example template, without fabricating verified metrics), and list 2-3 follow-up questions.
 Return ONLY valid JSON in this exact structure:
 {
   "questions": [
@@ -116,25 +167,39 @@ Return ONLY valid JSON in this exact structure:
       "question": "<question text>",
       "why_asked": "<1 sentence explanation>",
       "framework": "<brief bullet points on how the user should structure their thoughts>",
-      "example_answer": "<personalized STAR framework answer matching user's profile>",
+      "example_answer": "<illustrative STAR example template based on user's profile>",
       "follow_ups": ["<follow-up 1>", "<follow-up 2>"]
     }
   ]
-}
+}`;
 
-Ensure the answers are deeply personalized using the user's specific skills and projects. If no profile exists, write generic excellent examples.`;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
 
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.4, responseMimeType: "application/json" },
-        }),
+    let geminiRes: Response;
+    try {
+      geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.4, responseMimeType: "application/json" },
+          }),
+        }
+      );
+    } catch (fetchErr) {
+      if (fetchErr instanceof DOMException && fetchErr.name === "AbortError") {
+        console.error("Gemini API request timed out");
+        return errorResponse("AI request timed out. Please try again.", 504);
       }
-    );
+      console.error("Gemini fetch error:", fetchErr);
+      return errorResponse("Failed to reach AI service. Please try again.", 502);
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!geminiRes.ok) {
       const errStatus = geminiRes.status;
@@ -150,7 +215,7 @@ Ensure the answers are deeply personalized using the user's specific skills and 
       return errorResponse("AI returned an empty response. Please try again.", 502);
     }
 
-    let parsedResult: Record<string, unknown>;
+    let parsedResult: unknown;
     try {
       parsedResult = JSON.parse(rawText);
     } catch {
@@ -158,18 +223,13 @@ Ensure the answers are deeply personalized using the user's specific skills and 
       return errorResponse("AI returned an unparseable response. Please try again.", 502);
     }
 
-    // Save star_questions to existing analysis record if application_id is provided
-    if (application_id) {
-      const { error: updateError } = await supabase
-        .from("analyses")
-        .update({ star_questions: (parsedResult as { questions?: unknown[] }).questions })
-        .eq("user_id", user.id)
-        .eq("application_id", application_id);
-
-      if (updateError) console.error("Update analysis error:", updateError);
+    const validation = validateStarQuestionsResponse(parsedResult);
+    if (!validation.valid) {
+      console.error("Gemini response failed schema validation:", validation.error);
+      return errorResponse(`AI response validation failed: ${validation.error}`, 502);
     }
 
-    return new Response(JSON.stringify({ success: true, questions: (parsedResult as { questions?: unknown[] }).questions }), {
+    return new Response(JSON.stringify({ success: true, questions: validation.questions }), {
       headers: { ...cors, "Content-Type": "application/json" },
     });
   } catch (err) {

@@ -4,10 +4,8 @@ import { supabase } from "./lib/supabase";
 import { AppLayout } from "./components/layout/AppLayout";
 import { Auth } from "./pages/Auth";
 import { Profile } from "./pages/Profile";
-import { Analyse } from "./pages/Analyse";
 import { Interview } from "./pages/Interview";
 import { Tracker } from "./pages/Tracker";
-import { Rejections } from "./pages/Rejections";
 import { Loader2 } from "lucide-react";
 import { Session } from "@supabase/supabase-js";
 
@@ -104,7 +102,7 @@ export default function App() {
     <Routes>
       <Route
         path="/auth"
-        element={session ? <Navigate to="/analyse" replace /> : <Auth />}
+        element={session ? <Navigate to="/interview" replace /> : <Auth />}
       />
 
       <Route
@@ -112,15 +110,6 @@ export default function App() {
         element={
           <ProtectedRoute>
             <Profile onProfileUpdate={() => checkProfileStatus(session.user.id)} />
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/analyse"
-        element={
-          <ProtectedRoute>
-            <Analyse />
           </ProtectedRoute>
         }
       />
@@ -143,17 +132,8 @@ export default function App() {
         }
       />
 
-      <Route
-        path="/rejections"
-        element={
-          <ProtectedRoute>
-            <Rejections />
-          </ProtectedRoute>
-        }
-      />
-
       {/* Default Routes */}
-      <Route path="/" element={<Navigate to={session ? "/analyse" : "/auth"} replace />} />
+      <Route path="/" element={<Navigate to={session ? "/interview" : "/auth"} replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

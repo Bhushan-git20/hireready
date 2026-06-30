@@ -54,7 +54,7 @@ export function Auth() {
 
         if (error) throw error;
         toast.success("Logged in successfully!");
-        navigate("/analyse");
+        navigate("/interview");
       }
     } catch (err) {
       console.error(err);

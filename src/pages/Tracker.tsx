@@ -1,15 +1,12 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { 
   ClipboardList, 
-  Terminal, 
   Plus, 
   Loader2, 
   Trash2, 
-  Eye,
+  Edit2,
   CheckCircle,
-  HelpCircle,
   Briefcase,
   AlertCircle,
   Bookmark
@@ -23,57 +20,38 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "../components/ui/dialog";
 import { toast } from "sonner";
 
-interface ApplicationRecord {
+export interface ApplicationRecord {
   id: string;
   company: string;
   role: string;
   jd_text?: string;
   notes?: string;
   status: string;
-  fit_grade?: string;
   applied_date: string;
   created_at: string;
   user_id: string;
 }
 
-interface SkillGapAnalysis {
-  skill: string;
-  priority: string;
-}
-
-interface MatchingSkillAnalysis {
-  skill: string;
-  strength: string;
-}
-
-interface ApplicationAnalysis {
-  id: string;
-  application_id: string;
-  fit_grade: string;
-  fit_score: number;
-  recommendation: string;
-  skill_gaps: SkillGapAnalysis[];
-  matching_skills: MatchingSkillAnalysis[];
-}
+const getTodayDate = () => new Date().toISOString().split("T")[0];
 
 export function Tracker() {
   const [loading, setLoading] = useState(true);
   const [apps, setApps] = useState<ApplicationRecord[]>([]);
 
-  // Add App Modal states
-  const [isAddOpen, setIsAddOpen] = useState(false);
+  // Add / Edit App Modal states
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingAppId, setEditingAppId] = useState<string | null>(null);
   const [company, setCompany] = useState("");
   const [role, setRole] = useState("");
   const [jdText, setJdText] = useState("");
   const [notes, setNotes] = useState("");
   const [status, setStatus] = useState("applied");
+  const [appliedDate, setAppliedDate] = useState(getTodayDate());
   const [saving, setSaving] = useState(false);
 
-  // View Analysis Modal states
-  const [isViewOpen, setIsViewOpen] = useState(false);
-  const [selectedAnalysis, setSelectedAnalysis] = useState<ApplicationAnalysis | null>(null);
-
-  const navigate = useNavigate();
+  // Delete confirmation modal
+  const [deleteTarget, setDeleteTarget] = useState<ApplicationRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     loadTrackerData();
@@ -101,7 +79,29 @@ export function Tracker() {
     }
   };
 
-  const handleCreateApp = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingAppId(null);
+    setCompany("");
+    setRole("");
+    setJdText("");
+    setNotes("");
+    setStatus("applied");
+    setAppliedDate(getTodayDate());
+    setIsFormOpen(true);
+  };
+
+  const openEditModal = (app: ApplicationRecord) => {
+    setEditingAppId(app.id);
+    setCompany(app.company);
+    setRole(app.role);
+    setJdText(app.jd_text || "");
+    setNotes(app.notes || "");
+    setStatus(app.status);
+    setAppliedDate(app.applied_date || getTodayDate());
+    setIsFormOpen(true);
+  };
+
+  const handleSaveApp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company.trim() || !role.trim()) {
       toast.error("Company and Role are required fields.");
@@ -113,35 +113,42 @@ export function Tracker() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("No session.");
 
-      // Add application
-      const { error } = await supabase
-        .from("applications")
-        .insert({
-          user_id: user.id,
-          company: company.trim(),
-          role: role.trim(),
-          jd_text: jdText.trim(),
-          notes: notes.trim(),
-          status: status,
-          fit_grade: "N/A" // Manual entries start with N/A unless analysed
-        });
+      const payload = {
+        company: company.trim(),
+        role: role.trim(),
+        jd_text: jdText.trim(),
+        notes: notes.trim(),
+        status,
+        applied_date: appliedDate || getTodayDate(),
+      };
 
-      if (error) throw error;
+      if (editingAppId) {
+        const { error } = await supabase
+          .from("applications")
+          .update(payload)
+          .eq("id", editingAppId)
+          .eq("user_id", user.id);
 
-      toast.success("Application created successfully!");
-      setIsAddOpen(false);
-      
-      // Reset inputs
-      setCompany("");
-      setRole("");
-      setJdText("");
-      setNotes("");
-      setStatus("applied");
+        if (error) throw error;
+        toast.success("Application updated successfully!");
+      } else {
+        const { error } = await supabase
+          .from("applications")
+          .insert({
+            user_id: user.id,
+            ...payload,
+          });
 
-      loadTrackerData();
+        if (error) throw error;
+        toast.success("Application created successfully!");
+      }
+
+      setIsFormOpen(false);
+      setEditingAppId(null);
+      await loadTrackerData();
     } catch (err) {
       console.error(err);
-      const errorMessage = err instanceof Error ? err.message : "Failed to add application.";
+      const errorMessage = err instanceof Error ? err.message : "Failed to save application.";
       toast.error(errorMessage);
     } finally {
       setSaving(false);
@@ -157,7 +164,7 @@ export function Tracker() {
 
       if (error) throw error;
       toast.success("Application status updated!");
-      loadTrackerData();
+      await loadTrackerData();
     } catch (err) {
       console.error(err);
       const errorMessage = err instanceof Error ? err.message : "Failed to update status.";
@@ -165,54 +172,29 @@ export function Tracker() {
     }
   };
 
-  const handleDeleteApp = async (appId: string) => {
-    if (!confirm("Are you sure you want to permanently delete this application?")) return;
-
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
       const { error } = await supabase
         .from("applications")
         .delete()
-        .eq("id", appId);
+        .eq("id", deleteTarget.id);
 
       if (error) throw error;
       toast.success("Application deleted.");
-      loadTrackerData();
+      setDeleteTarget(null);
+      await loadTrackerData();
     } catch (err) {
       console.error(err);
       const errorMessage = err instanceof Error ? err.message : "Failed to delete application.";
       toast.error(errorMessage);
+    } finally {
+      setDeleting(false);
     }
   };
 
-  const handleViewAnalysis = async (appId: string) => {
-    try {
-      const { data, error } = await supabase
-        .from("analyses")
-        .select("*")
-        .eq("application_id", appId)
-        .single();
-
-      if (error) {
-        if (error.code === "PGRST116") {
-          toast.info("No AI JD Analysis is saved for this manually added application.");
-        } else {
-          throw error;
-        }
-        return;
-      }
-
-      if (data) {
-        setSelectedAnalysis(data);
-        setIsViewOpen(true);
-      }
-    } catch (err) {
-      console.error(err);
-      const errorMessage = err instanceof Error ? err.message : "Failed to load analysis details.";
-      toast.error(errorMessage);
-    }
-  };
-
-  // Status counters
+  // Status counters computed from real application records
   const totalCount = apps.length;
   const inProgressCount = apps.filter(a => ["applied", "assessment", "interview"].includes(a.status)).length;
   const offerCount = apps.filter(a => a.status === "offer").length;
@@ -226,17 +208,6 @@ export function Tracker() {
       case "offer": return "text-green-400 border-green-500 bg-green-500/10 shadow-[0_0_10px_rgba(0,255,136,0.1)]";
       case "rejected": return "text-red-400 border-red-900/50 bg-red-950/20";
       default: return "text-slate-400 border-slate-900/50 bg-slate-950/20"; // ghosted
-    }
-  };
-
-  const getGradeColor = (grade: string) => {
-    switch (grade) {
-      case "A": return "text-emerald-400 border-emerald-800/40 bg-emerald-950/30";
-      case "B": return "text-green-400 border-green-800/40 bg-green-950/30";
-      case "C": return "text-amber-400 border-amber-800/40 bg-amber-950/30";
-      case "D": return "text-orange-400 border-orange-800/40 bg-orange-950/30";
-      case "F": return "text-red-400 border-red-800/40 bg-red-950/30";
-      default: return "text-slate-500 border-slate-800/30 bg-slate-900/30";
     }
   };
 
@@ -258,11 +229,11 @@ export function Tracker() {
             APPLICATION <span className="text-[#00FF88] glow-text-green">TRACKER</span>
           </h1>
           <p className="text-xs code-font text-[#8E8E9E] mt-1">
-            MANAGE AND AUDIT PENDING JOB PIPELINE AND SYSTEM LOG DATA
+            MANAGE AND AUDIT PENDING JOB PIPELINE AND APPLICATION NOTES
           </p>
         </div>
         <Button 
-          onClick={() => setIsAddOpen(true)}
+          onClick={openCreateModal}
           className="bg-[#00FF88] text-[#0A0A0F] hover:bg-[#00D972] rounded-none font-semibold flex items-center gap-2 terminal-glow-btn transition-all self-start sm:self-auto"
         >
           <Plus size={16} />
@@ -344,9 +315,9 @@ export function Tracker() {
                   <th className="p-4">COMPANY</th>
                   <th className="p-4">ROLE/POSITION</th>
                   <th className="p-4">DATE STAGED</th>
-                  <th className="p-4 text-center">FIT GRADE</th>
+                  <th className="p-4">NOTES</th>
                   <th className="p-4">STATUS STATE</th>
-                  <th className="p-4 text-right">SYSTEM ACTIONS</th>
+                  <th className="p-4 text-right">ACTIONS</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1F1F2E]/40">
@@ -364,17 +335,18 @@ export function Tracker() {
                       <td className="p-4 code-font text-[#8E8E9E]">
                         {new Date(app.applied_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
                       </td>
-                      <td className="p-4 text-center">
-                        <span className={`inline-block px-2 py-0.5 border text-[10px] font-bold code-font select-none ${getGradeColor(app.fit_grade)}`}>
-                          {app.fit_grade || "N/A"}
-                        </span>
+                      <td className="p-4 text-[#8E8E9E] max-w-[220px] truncate" title={app.notes || ""}>
+                        {app.notes ? app.notes : <span className="text-[#4E4E5E] italic">—</span>}
                       </td>
                       <td className="p-4">
                         <Select 
                           value={app.status} 
                           onValueChange={(val) => handleUpdateStatus(app.id, val)}
                         >
-                          <SelectTrigger className={`h-7 w-28 text-[10px] font-semibold tracking-wider rounded-none focus:ring-0 border ${getStatusColor(app.status)}`}>
+                          <SelectTrigger
+                            aria-label={`Status for ${app.company}`}
+                            className={`h-7 w-28 text-[10px] font-semibold tracking-wider rounded-none focus:ring-0 border ${getStatusColor(app.status)}`}
+                          >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="bg-[#0E0E16] border-[#1F1F2E] text-white rounded-none">
@@ -390,17 +362,19 @@ export function Tracker() {
                       <td className="p-4 text-right space-x-2">
                         <Button
                           variant="ghost"
-                          onClick={() => handleViewAnalysis(app.id)}
+                          onClick={() => openEditModal(app)}
                           className="h-7 w-7 p-0 border border-[#1F1F2E] hover:bg-[#12121E] hover:text-[#00FF88] text-[#8E8E9E] rounded-none"
-                          title="View AI Analysis"
+                          title="Edit Application"
+                          aria-label={`Edit ${app.company}`}
                         >
-                          <Eye size={12} />
+                          <Edit2 size={12} />
                         </Button>
                         <Button
                           variant="ghost"
-                          onClick={() => handleDeleteApp(app.id)}
+                          onClick={() => setDeleteTarget(app)}
                           className="h-7 w-7 p-0 border border-[#1F1F2E] hover:bg-red-950/20 hover:text-red-400 text-[#8E8E9E] rounded-none"
                           title="Delete Application"
+                          aria-label={`Delete ${app.company}`}
                         >
                           <Trash2 size={12} />
                         </Button>
@@ -414,24 +388,26 @@ export function Tracker() {
         </CardContent>
       </Card>
 
-      {/* DIALOG 1: Add Application Modal */}
-      <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
+      {/* DIALOG 1: Add / Edit Application Modal */}
+      <Dialog open={isFormOpen} onOpenChange={setIsFormOpen}>
         <DialogContent className="bg-[#0E0E16] border border-[#1F1F2E] text-white rounded-none max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold tracking-wider text-[#00FF88]" style={{ fontFamily: 'Clash Display' }}>
-              STAGE NEW APPLICATION ROW
+              {editingAppId ? "EDIT APPLICATION RECORD" : "STAGE NEW APPLICATION ROW"}
             </DialogTitle>
             <DialogDescription className="text-xs text-[#8E8E9E] code-font">
-              MANUALLY INJECT APPLICATION SPECIFICS INTO SYSTEM REGISTRY
+              {editingAppId
+                ? "UPDATE APPLICATION DETAILS, NOTES, OR JOB DESCRIPTION"
+                : "MANUALLY INJECT APPLICATION SPECIFICS INTO SYSTEM REGISTRY"}
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateApp} className="space-y-4 py-2">
+          <form onSubmit={handleSaveApp} className="space-y-4 py-2">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1">
-                <Label htmlFor="add_company" className="text-[10px] code-font text-[#8E8E9E]">COMPANY NAME</Label>
+                <Label htmlFor="app_company" className="text-[10px] code-font text-[#8E8E9E]">COMPANY NAME</Label>
                 <Input 
-                  id="add_company" 
+                  id="app_company" 
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
                   placeholder="e.g. Google"
@@ -440,9 +416,9 @@ export function Tracker() {
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="add_role" className="text-[10px] code-font text-[#8E8E9E]">ROLE / POSITION</Label>
+                <Label htmlFor="app_role" className="text-[10px] code-font text-[#8E8E9E]">ROLE / POSITION</Label>
                 <Input 
-                  id="add_role" 
+                  id="app_role" 
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
                   placeholder="e.g. SDE Intern"
@@ -452,27 +428,39 @@ export function Tracker() {
               </div>
             </div>
 
-            <div className="space-y-1">
-              <Label htmlFor="add_status" className="text-[10px] code-font text-[#8E8E9E]">STATUS STATE</Label>
-              <Select value={status} onValueChange={setStatus}>
-                <SelectTrigger className="bg-[#0A0A0F] border-[#1F1F2E] text-white text-xs rounded-none focus:ring-0 focus:ring-offset-0 focus:border-[#00FF88]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-[#0E0E16] border-[#1F1F2E] text-white rounded-none">
-                  <SelectItem value="applied" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">APPLIED</SelectItem>
-                  <SelectItem value="assessment" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">ASSESSMENT</SelectItem>
-                  <SelectItem value="interview" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">INTERVIEW</SelectItem>
-                  <SelectItem value="offer" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">OFFER</SelectItem>
-                  <SelectItem value="rejected" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">REJECTED</SelectItem>
-                  <SelectItem value="ghosted" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">GHOSTED</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="app_status" className="text-[10px] code-font text-[#8E8E9E]">STATUS STATE</Label>
+                <Select value={status} onValueChange={setStatus}>
+                  <SelectTrigger id="app_status" className="bg-[#0A0A0F] border-[#1F1F2E] text-white text-xs rounded-none focus:ring-0 focus:ring-offset-0 focus:border-[#00FF88]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#0E0E16] border-[#1F1F2E] text-white rounded-none">
+                    <SelectItem value="applied" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">APPLIED</SelectItem>
+                    <SelectItem value="assessment" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">ASSESSMENT</SelectItem>
+                    <SelectItem value="interview" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">INTERVIEW</SelectItem>
+                    <SelectItem value="offer" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">OFFER</SelectItem>
+                    <SelectItem value="rejected" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">REJECTED</SelectItem>
+                    <SelectItem value="ghosted" className="focus:bg-[#00FF88] focus:text-[#0A0A0F] text-xs rounded-none">GHOSTED</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="app_date" className="text-[10px] code-font text-[#8E8E9E]">DATE STAGED</Label>
+                <Input 
+                  id="app_date" 
+                  type="date"
+                  value={appliedDate}
+                  onChange={(e) => setAppliedDate(e.target.value)}
+                  className="bg-[#0A0A0F] border-[#1F1F2E] focus:border-[#00FF88] focus:ring-[#00FF88] rounded-none text-xs"
+                />
+              </div>
             </div>
 
             <div className="space-y-1">
-              <Label htmlFor="add_notes" className="text-[10px] code-font text-[#8E8E9E]">SYSTEM NOTES</Label>
+              <Label htmlFor="app_notes" className="text-[10px] code-font text-[#8E8E9E]">SYSTEM NOTES</Label>
               <Input 
-                id="add_notes" 
+                id="app_notes" 
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="e.g., HR reached out / applied via campus placement"
@@ -481,9 +469,9 @@ export function Tracker() {
             </div>
 
             <div className="space-y-1">
-              <Label htmlFor="add_jd" className="text-[10px] code-font text-[#8E8E9E]">JD RAW TEXT (OPTIONAL)</Label>
+              <Label htmlFor="app_jd" className="text-[10px] code-font text-[#8E8E9E]">JD RAW TEXT (OPTIONAL)</Label>
               <Textarea 
-                id="add_jd" 
+                id="app_jd" 
                 value={jdText}
                 onChange={(e) => setJdText(e.target.value)}
                 placeholder="Job specifications text, needed if you plan to generate interview questions later."
@@ -499,82 +487,42 @@ export function Tracker() {
               </DialogClose>
               <Button type="submit" disabled={saving} className="bg-[#00FF88] text-[#0A0A0F] hover:bg-[#00D972] rounded-none font-semibold px-4 flex items-center gap-1.5">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bookmark size={14} />}
-                SAVE RECORD
+                {editingAppId ? "UPDATE RECORD" : "SAVE RECORD"}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* DIALOG 2: View Analysis Summary Modal */}
-      <Dialog open={isViewOpen} onOpenChange={setIsViewOpen}>
-        <DialogContent className="bg-[#0E0E16] border border-[#1F1F2E] text-white rounded-none max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader className="border-b border-[#1F1F2E] pb-3">
-            <DialogTitle className="text-lg font-bold tracking-wider text-[#00FF88] flex items-center gap-2" style={{ fontFamily: 'Clash Display' }}>
-              <Terminal size={18} />
-              AI MATCH ARCHIVE LOGS
+      {/* DIALOG 2: Delete Confirmation Modal */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+        <DialogContent className="bg-[#0E0E16] border border-[#1F1F2E] text-white rounded-none max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold tracking-wider text-red-400" style={{ fontFamily: 'Clash Display' }}>
+              CONFIRM RECORD DELETION
             </DialogTitle>
+            <DialogDescription className="text-xs text-[#8E8E9E]">
+              Are you sure you want to permanently delete the application for{" "}
+              <strong className="text-white">{deleteTarget?.company} — {deleteTarget?.role}</strong>? This action cannot be undone.
+            </DialogDescription>
           </DialogHeader>
-
-          {selectedAnalysis && (
-            <div className="space-y-4 py-4 text-xs">
-              
-              {/* Score header */}
-              <div className="flex items-center gap-4 bg-[#0A0A0F] border border-[#1F1F2E] p-4">
-                <div className={`flex h-14 w-14 items-center justify-center border font-bold text-2xl select-none ${getGradeColor(selectedAnalysis.fit_grade)}`}>
-                  {selectedAnalysis.fit_grade}
-                </div>
-                <div>
-                  <div className="text-xl font-bold code-font text-white">{selectedAnalysis.fit_score}% MATCH</div>
-                  <div className="text-[9px] code-font text-[#8E8E9E]">SEMANTIC COMPATIBILITY COEFFICIENT</div>
-                </div>
-              </div>
-
-              {/* Recommendation */}
-              <div className="space-y-1">
-                <span className="text-[9px] code-font text-[#00FF88] tracking-widest block font-semibold uppercase">SYSTEM ANALYSIS</span>
-                <p className="text-slate-300 leading-relaxed bg-[#0A0A0F] border border-[#1F1F2E] p-3 italic">
-                  "{selectedAnalysis.recommendation}"
-                </p>
-              </div>
-
-              {/* Skill Gaps list */}
-              <div className="space-y-1">
-                <span className="text-[9px] code-font text-amber-500 tracking-widest block font-semibold uppercase">IDENTIFIED SKILL GAPS</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {selectedAnalysis.skill_gaps?.map((gap: SkillGapAnalysis, idx: number) => (
-                    <span key={idx} className="inline-flex items-center gap-1 bg-[#0A0A0F] border border-[#1F1F2E] text-xs px-2 py-0.5 text-white">
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                      {gap.skill}
-                      <span className="text-[9px] code-font text-[#8E8E9E]">({gap.priority})</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Matching Skills list */}
-              <div className="space-y-1">
-                <span className="text-[9px] code-font text-[#00FF88] tracking-widest block font-semibold uppercase">CONFIRMED MATCHES</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {selectedAnalysis.matching_skills?.map((item: MatchingSkillAnalysis, idx: number) => (
-                    <span key={idx} className="inline-flex items-center gap-1 bg-[#0A0A0F] border border-[#1F1F2E] text-xs px-2 py-0.5 text-white">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#00FF88]" />
-                      {item.skill}
-                      <span className="text-[9px] code-font text-[#8E8E9E]">({item.strength})</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-            </div>
-          )}
-
-          <DialogFooter className="border-t border-[#1F1F2E] pt-3">
-            <DialogClose asChild>
-              <Button type="button" className="bg-[#00FF88] text-[#0A0A0F] hover:bg-[#00D972] rounded-none font-semibold px-4">
-                CLOSE LOGS
-              </Button>
-            </DialogClose>
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setDeleteTarget(null)}
+              className="text-[#8E8E9E] rounded-none border border-[#1F1F2E] hover:bg-[#12121E]"
+            >
+              CANCEL
+            </Button>
+            <Button
+              type="button"
+              disabled={deleting}
+              onClick={handleConfirmDelete}
+              className="bg-red-600 text-white hover:bg-red-700 rounded-none font-semibold px-4"
+            >
+              {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : "DELETE RECORD"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

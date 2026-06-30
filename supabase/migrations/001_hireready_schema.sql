@@ -1,12 +1,8 @@
--- HireReady Schema
--- Drop old tables if rebuilding on existing Supabase project
-
-drop table if exists public.analyses cascade;
-drop table if exists public.applications cascade;
-drop table if exists public.profiles cascade;
+-- HireReady Schema (Non-destructive, idempotent initialization)
+-- Preserves existing profiles, applications, and authentication records.
 
 -- Profiles: user's career background
-create table public.profiles (
+create table if not exists public.profiles (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade unique,
   full_name text not null default '',
@@ -23,7 +19,7 @@ create table public.profiles (
 );
 
 -- Applications: job applications tracker
-create table public.applications (
+create table if not exists public.applications (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   company text not null,
@@ -38,8 +34,8 @@ create table public.applications (
   updated_at timestamptz default now()
 );
 
--- Analyses: stored JD analysis results
-create table public.analyses (
+-- Analyses: legacy table preserved non-destructively for existing deployments
+create table if not exists public.analyses (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   application_id uuid references public.applications(id) on delete set null,
@@ -60,18 +56,21 @@ alter table public.applications enable row level security;
 alter table public.analyses enable row level security;
 
 -- Profiles policies
+drop policy if exists "Users manage own profile" on public.profiles;
 create policy "Users manage own profile"
   on public.profiles for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- Applications policies
+drop policy if exists "Users manage own applications" on public.applications;
 create policy "Users manage own applications"
   on public.applications for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
 -- Analyses policies
+drop policy if exists "Users manage own analyses" on public.analyses;
 create policy "Users manage own analyses"
   on public.analyses for all
   using (auth.uid() = user_id)
@@ -85,7 +84,8 @@ security definer set search_path = public
 as $$
 begin
   insert into public.profiles (user_id, full_name)
-  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', ''));
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', ''))
+  on conflict (user_id) do nothing;
   return new;
 end;
 $$;
@@ -101,10 +101,12 @@ returns trigger language plpgsql as $$
 begin new.updated_at = now(); return new; end;
 $$;
 
+drop trigger if exists set_profiles_updated_at on public.profiles;
 create trigger set_profiles_updated_at
   before update on public.profiles
   for each row execute function public.set_updated_at();
 
+drop trigger if exists set_applications_updated_at on public.applications;
 create trigger set_applications_updated_at
   before update on public.applications
   for each row execute function public.set_updated_at();

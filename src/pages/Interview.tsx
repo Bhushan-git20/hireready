@@ -1,17 +1,14 @@
 import { useState, useEffect } from "react";
-import { useLocation } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { 
   HelpCircle, 
   Terminal, 
   Loader2, 
   Play, 
-  ChevronDown, 
-  ChevronUp, 
   Lightbulb, 
-  CheckCircle2, 
   ArrowRight,
-  BookOpen
+  BookOpen,
+  AlertTriangle
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/card";
 import { Label } from "../components/ui/label";
@@ -20,6 +17,7 @@ import { Button } from "../components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "../components/ui/accordion";
 import { toast } from "sonner";
+import { isValidQuestionList, type QuestionItem } from "../lib/interviewValidation";
 
 interface InterviewApplication {
   id: string;
@@ -28,29 +26,17 @@ interface InterviewApplication {
   jd_text: string;
 }
 
-interface QuestionItem {
-  question: string;
-  why_asked: string;
-  framework: string;
-  example_answer: string;
-  follow_ups: string[];
-}
-
 export function Interview() {
-  const location = useLocation();
   const [loading, setLoading] = useState(false);
   const [jdText, setJdText] = useState("");
   const [savedApps, setSavedApps] = useState<InterviewApplication[]>([]);
   const [selectedAppId, setSelectedAppId] = useState<string>("manual");
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    // Check if redirect came with a prefilled JD
-    if (location.state && location.state.jdText) {
-      setJdText(location.state.jdText);
-    }
     loadApplications();
-  }, [location]);
+  }, []);
 
   const loadApplications = async () => {
     try {
@@ -77,15 +63,20 @@ export function Interview() {
     } else {
       const selected = savedApps.find(app => app.id === val);
       if (selected) {
-        setJdText(selected.jd_text);
+        setJdText(selected.jd_text || "");
       }
     }
   };
 
   const handleGeneratePrep = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!jdText.trim()) {
-      toast.error("Please paste or select a Job Description.");
+    setErrorMessage(null);
+
+    const trimmedJd = jdText.trim();
+    if (trimmedJd.length < 10) {
+      const msg = "Please enter a Job Description of at least 10 characters.";
+      setErrorMessage(msg);
+      toast.error(msg);
       return;
     }
 
@@ -95,31 +86,34 @@ export function Interview() {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        toast.error("Authentication session missing. Please re-login.");
+        const msg = "Authentication session missing. Please re-login.";
+        setErrorMessage(msg);
+        toast.error(msg);
         setLoading(false);
         return;
       }
 
-      // Invoke Supabase Deno Edge Function
       const { data, error } = await supabase.functions.invoke("interview-prep", {
         body: {
-          jd_text: jdText,
-          application_id: selectedAppId !== "manual" ? selectedAppId : null,
+          jd_text: trimmedJd,
         },
       });
 
-      if (error) throw error;
-
-      if (data && data.success) {
-        setQuestions(data.questions);
-        toast.success("Interview prep generated successfully!");
-      } else {
-        throw new Error(data?.error || "Invalid response format.");
+      if (error) {
+        throw new Error(error.message || "Failed to generate interview prep.");
       }
+
+      if (!data || !data.success || !isValidQuestionList(data.questions)) {
+        throw new Error(data?.error || "Received an invalid or incomplete question format from the server.");
+      }
+
+      setQuestions(data.questions);
+      toast.success("Interview prep generated successfully!");
     } catch (err) {
       console.error("Prep failed:", err);
-      const errorMessage = err instanceof Error ? err.message : "Failed to generate interview prep.";
-      toast.error(errorMessage);
+      const msg = err instanceof Error ? err.message : "Failed to generate interview prep.";
+      setErrorMessage(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -153,7 +147,7 @@ export function Interview() {
                 <div className="space-y-1.5">
                   <Label htmlFor="source" className="text-[11px] code-font text-[#8E8E9E]">SELECT JD SOURCE</Label>
                   <Select value={selectedAppId} onValueChange={handleAppChange}>
-                    <SelectTrigger className="bg-[#0A0A0F] border-[#1F1F2E] text-white rounded-none focus:ring-0 focus:ring-offset-0 focus:border-[#00FF88]">
+                    <SelectTrigger id="source" className="bg-[#0A0A0F] border-[#1F1F2E] text-white rounded-none focus:ring-0 focus:ring-offset-0 focus:border-[#00FF88]">
                       <SelectValue placeholder="Select Application" />
                     </SelectTrigger>
                     <SelectContent className="bg-[#0E0E16] border-[#1F1F2E] text-white rounded-none">
@@ -214,15 +208,26 @@ export function Interview() {
             </CardHeader>
             <CardContent className="p-6 flex-1 flex flex-col justify-center">
               
+              {/* Error Banner */}
+              {!loading && errorMessage && (
+                <div role="alert" className="mb-4 flex items-start gap-3 border border-red-800/60 bg-red-950/20 p-4 text-xs text-red-300">
+                  <AlertTriangle size={16} className="text-red-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block text-red-200 mb-1">Generation Error</strong>
+                    <span>{errorMessage}</span>
+                  </div>
+                </div>
+              )}
+
               {/* Empty/Awaiting State */}
               {!loading && questions.length === 0 && (
                 <div className="text-center space-y-4 py-16 max-w-sm mx-auto">
                   <div className="inline-flex h-12 w-12 items-center justify-center border border-[#1F1F2E] bg-[#0C0C14] text-[#4E4E5E] rounded-none">
                     <BookOpen size={20} />
                   </div>
-                  <h3 className="text-sm font-semibold tracking-wider code-font text-white">INTERVIEW LOGIC OFFLINE</h3>
+                  <h3 className="text-sm font-semibold tracking-wider code-font text-white">INTERVIEW LOGIC STANDBY</h3>
                   <p className="text-xs text-[#8E8E9E] leading-relaxed">
-                    Paste a job description or select a staged application from the sidebar, then click Generate to initialize our custom STAR question framework index.
+                    Paste a job description or select a staged application from the sidebar, then click Generate to build your STAR question framework.
                   </p>
                 </div>
               )}
@@ -234,12 +239,12 @@ export function Interview() {
                     <Loader2 className="h-8 w-8 animate-spin" />
                   </div>
                   <div className="space-y-2">
-                    <h3 className="text-xs font-semibold tracking-widest code-font text-[#00FF88]">COMPILING PERSONALIZED STAR ANSWERS...</h3>
+                    <h3 className="text-xs font-semibold tracking-widest code-font text-[#00FF88]">COMPILING STAR QUESTION BANK...</h3>
                     <div className="text-[10px] code-font text-[#4E4E5E] space-y-1 text-left bg-[#0A0A0F] border border-[#1F1F2E] p-3 max-h-32 overflow-hidden">
                       <div>[AI] Reading JD technical requirements... OK</div>
-                      <div>[AI] Referencing academic profile variables... OK</div>
+                      <div>[AI] Referencing developer profile context... OK</div>
                       <div>[AI] Writing SITUATION constructs... OK</div>
-                      <div>[AI] Customizing RESULT CGPA highlights... ACTIVE</div>
+                      <div>[AI] Validating STAR output schema... ACTIVE</div>
                     </div>
                   </div>
                 </div>
@@ -249,12 +254,14 @@ export function Interview() {
               {!loading && questions.length > 0 && (
                 <div className="space-y-6 animate-fade-in text-left">
                   
-                  {/* Tips banner */}
-                  <div className="flex gap-3 bg-[#1A1A26]/30 border border-[#00FF88]/20 p-4 text-xs leading-relaxed text-[#E1E1E6]">
-                    <div className="text-[#00FF88] mt-0.5"><Lightbulb size={16} className="glow-text-green" /></div>
+                  {/* Tips & AI Example Disclaimer Banner */}
+                  <div className="flex gap-3 bg-[#1A1A26]/30 border border-amber-500/30 p-4 text-xs leading-relaxed text-[#E1E1E6]">
+                    <div className="text-amber-400 mt-0.5"><Lightbulb size={16} /></div>
                     <div className="space-y-1">
-                      <strong className="text-white block font-semibold">TIPS FOR THE INTERVIEW</strong>
-                      <span>These answers are tailored to highlight your matching skills and projects in the STAR format. Review how your projects (like MindCare) are contextualized under the Result/Action headings to wow the interviewer.</span>
+                      <strong className="text-white block font-semibold">AI-GENERATED PRACTICE EXAMPLES</strong>
+                      <span>
+                        The STAR responses below are AI-generated practice templates, not verified personal experience. Replace any placeholder details or outcomes with your own real project metrics before interviewing.
+                      </span>
                     </div>
                   </div>
 
@@ -286,7 +293,7 @@ export function Interview() {
 
                           {/* Cognitive Framework */}
                           <div className="space-y-1">
-                            <span className="text-[9px] code-font text-[#00FF88] font-bold tracking-widest block">COGNITIVE ANSWER FRAMEWORK</span>
+                            <span className="text-[9px] code-font text-[#00FF88] font-bold tracking-widest block">ANSWER FRAMEWORK</span>
                             <div className="text-xs text-[#E1E1E6] leading-relaxed pl-1 whitespace-pre-line">
                               {q.framework}
                             </div>
@@ -294,7 +301,9 @@ export function Interview() {
 
                           {/* Example STAR Answer */}
                           <div className="space-y-1 bg-[#1A1A26]/10 border border-[#00FF88]/10 p-4">
-                            <span className="text-[9px] code-font text-[#00FF88] font-bold tracking-widest block">PERSONALIZED STAR MODEL RESPONSE</span>
+                            <span className="text-[9px] code-font text-amber-400 font-bold tracking-widest block">
+                              AI EXAMPLE TEMPLATE (NOT VERIFIED EXPERIENCE)
+                            </span>
                             <p className="text-xs text-white leading-relaxed whitespace-pre-line italic">
                               "{q.example_answer}"
                             </p>
@@ -304,7 +313,7 @@ export function Interview() {
                           <div className="space-y-1.5 pt-1">
                             <span className="text-[9px] code-font text-[#8E8E9E] font-bold tracking-widest block">EXPECTED DRILL-DOWN FOLLOW-UPS</span>
                             <div className="flex flex-wrap gap-2 pl-1">
-                              {q.follow_ups?.map((follow: string, fIdx: number) => (
+                              {q.follow_ups.map((follow: string, fIdx: number) => (
                                 <span key={fIdx} className="inline-flex items-center gap-1 bg-[#0E0E16] border border-[#1F1F2E] text-xs px-2 py-1 text-slate-300">
                                   <ArrowRight size={10} className="text-[#00FF88]" />
                                   {follow}

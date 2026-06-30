@@ -2,16 +2,13 @@ import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "../../lib/supabase";
 import { 
-  Terminal, 
   Sparkles, 
   HelpCircle, 
   ClipboardList, 
-  TrendingDown, 
   User, 
   LogOut, 
   ChevronLeft, 
   ChevronRight,
-  ShieldCheck,
   CheckCircle2,
   AlertCircle
 } from "lucide-react";
@@ -37,25 +34,15 @@ export function AppLayout({ children, profilePercentage, profileComplete }: AppL
 
   const navItems = [
     {
-      label: "Analyse JD",
-      path: "/analyse",
-      icon: Terminal,
-      primary: true,
-    },
-    {
       label: "Interview Prep",
       path: "/interview",
       icon: HelpCircle,
+      primary: true,
     },
     {
       label: "Application Tracker",
       path: "/tracker",
       icon: ClipboardList,
-    },
-    {
-      label: "Rejection Analyser",
-      path: "/rejections",
-      icon: TrendingDown,
     },
     {
       label: "Profile",
@@ -83,7 +70,7 @@ export function AppLayout({ children, profilePercentage, profileComplete }: AppL
 
         {/* Branding Logo Area */}
         <div className="flex h-20 items-center px-4 border-b border-[#1F1F2E]">
-          <Link to="/analyse" className="flex items-center gap-3">
+          <Link to="/interview" className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center bg-[#00FF88] text-[#0A0A0F] shadow-[0_0_10px_rgba(0,255,136,0.3)]">
               <Sparkles size={16} />
             </div>
@@ -144,12 +131,12 @@ export function AppLayout({ children, profilePercentage, profileComplete }: AppL
                 {profileComplete ? (
                   <>
                     <CheckCircle2 size={10} className="text-[#00FF88]" />
-                    <span className="text-[#00FF88] font-medium">Ready for AI Analyse</span>
+                    <span className="text-[#00FF88] font-medium">Ready for Interview Prep</span>
                   </>
                 ) : (
                   <>
                     <AlertCircle size={10} className="text-amber-500" />
-                    <span>Complete profile for best match</span>
+                    <span>Complete profile for tailored prep</span>
                   </>
                 )}
               </div>
@@ -178,7 +165,7 @@ export function AppLayout({ children, profilePercentage, profileComplete }: AppL
             <div className="flex items-center gap-2">
               <AlertCircle size={14} className="text-amber-400" />
               <span>
-                <strong>Profile incomplete ({profilePercentage}%)</strong>. Please configure your skills and projects to enable personalized, high-precision Job Fit analyses.
+                <strong>Profile incomplete ({profilePercentage}%)</strong>. Please configure your skills and projects to enable personalized STAR interview preparation.
               </span>
             </div>
             <Link
