@@ -254,7 +254,7 @@ export function Interview() {
                     <div className="text-[#00FF88] mt-0.5"><Lightbulb size={16} className="glow-text-green" /></div>
                     <div className="space-y-1">
                       <strong className="text-white block font-semibold">TIPS FOR THE INTERVIEW</strong>
-                      <span>These answers are mathematically mapped to highlight your exact matching skills and projects in the STAR format. Review how your projects (like MindCare) are contextualized under the Result/Action headings to wow the interviewer.</span>
+                      <span>These answers are tailored to highlight your matching skills and projects in the STAR format. Review how your projects (like MindCare) are contextualized under the Result/Action headings to wow the interviewer.</span>
                     </div>
                   </div>
 

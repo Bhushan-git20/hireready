@@ -6,7 +6,7 @@
 
 ![HireReady Dashboard](screenshot.png)
 
-HireReady is a complete, applied AI engineering system that helps students make smarter career decisions. It analyzes job descriptions mathematically against their custom skills context, outlines technical and behavioral gaps, prepares STAR interview answers, tracks progress, and discovers systemic reasons behind application ghostings/rejections.
+HireReady helps engineering and MCA students make informed career decisions. It evaluates job descriptions against their custom skills context, identifies technical and behavioral gaps, generates STAR interview answers, tracks application stages, and analyzes recurring rejection patterns.
 
 ---
 
@@ -19,7 +19,7 @@ The initial commit was scaffolded using [Lovable.dev](https://lovable.dev), whic
 - The entire 4-module application architecture (JD Analyser, Interview Prep, Application Tracker, Rejection Analyser)
 - Three Supabase Deno Edge Functions with Gemini 2.5 Flash integration
 - Custom terminal-inspired dark UI design system (not Lovable's default theme)
-- PostgreSQL schema with Row-Level Security policies
+- PostgreSQL schema with enforced per-user access using RLS policies
 - All AI prompt engineering (STAR framework generation, fit grading, rejection pattern analysis)
 - Authentication flow, profile system, and application state machine
 
@@ -90,7 +90,7 @@ VITE_SUPABASE_URL=your_supabase_project_url
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
 
-> **Note:** The `VITE_SUPABASE_ANON_KEY` is a [public key by Supabase design](https://supabase.com/docs/guides/api/api-keys) — it is safe to include in client-side code. Row-Level Security (RLS) policies enforce data access, not the anon key. The Gemini API key is stored server-side only via `supabase secrets set` and is never exposed to the client.
+> **Note:** The `VITE_SUPABASE_ANON_KEY` is a [public key by Supabase design](https://supabase.com/docs/guides/api/api-keys) — it is safe to include in client-side code. Enforced per-user access with RLS policies protects table data, not the anon key. The Gemini API key is stored server-side only via `supabase secrets set` and is never exposed to the client.
 
 ### 2. Database Schema Execution
 Apply the initial schema migrations inside your Supabase project's SQL Editor:

@@ -1,6 +1,6 @@
 -- HireReady RLS Hardening Migration
 -- Replaces broad "for all" policies with explicit per-operation policies.
--- Each user can only SELECT/INSERT/UPDATE/DELETE their own rows.
+-- Enforces per-user access with RLS policies (each user can only SELECT/INSERT/UPDATE/DELETE their own rows).
 
 -- ============================================================
 -- PROFILES
